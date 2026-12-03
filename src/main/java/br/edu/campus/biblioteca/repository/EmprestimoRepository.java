@@ -2,16 +2,15 @@ package br.edu.campus.biblioteca.repository;
 
 import br.edu.campus.biblioteca.dto.LivroRanking;
 import br.edu.campus.biblioteca.model.Emprestimo;
-import java.util.List;
-import org.springframework.data.jpa.repository.Query;
-import org.springframework.data.jpa.repository.JpaRepository;
 import br.edu.campus.biblioteca.model.StatusEmprestimo;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
-
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
 public interface EmprestimoRepository extends JpaRepository<Emprestimo, Long> {
     @Override
     @EntityGraph(attributePaths = {"livro", "leitor"})
