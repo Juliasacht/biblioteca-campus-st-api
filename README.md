@@ -6,7 +6,7 @@ Mini-projeto final de Tópicos Especiais II com Java 21, Spring Boot 4.0.9, Spri
 
 Na raiz do projeto, confira a versão com `java -version` e execute `./mvnw spring-boot:run`. No PowerShell, use `.\mvnw.cmd spring-boot:run`. A API fica em `http://localhost:8080`.
 
-Na primeira execução, o Flyway cria o esquema (V1), insere os dados de demonstração (V2) e habilita o registro de remoções com histórico (V3). O Hibernate valida o esquema. A pasta `data/` é ignorada pelo Git.
+Na primeira execução, o Flyway cria o esquema (V1), insere os dados de demonstração (V2) e habilita o registro de remoções com histórico (V3). A V4 garante a unicidade dos nomes de categoria independentemente de maiúsculas e minúsculas. O Hibernate valida o esquema. A pasta `data/` é ignorada pelo Git.
 
 ## Console H2
 

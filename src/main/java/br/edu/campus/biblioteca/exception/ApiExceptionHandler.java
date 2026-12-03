@@ -4,6 +4,7 @@ import java.net.URI;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.core.PropertyReferenceException;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.http.*;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -66,6 +67,12 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     public ResponseEntity<Object> concorrencia(ObjectOptimisticLockingFailureException ex, WebRequest request) {
         return problema(HttpStatus.CONFLICT, "Conflito de concorrência",
                 "O registro foi alterado por outra operação. Tente novamente.", request, null);
+    }
+
+    @ExceptionHandler(PropertyReferenceException.class)
+    public ResponseEntity<Object> ordenacaoInvalida(PropertyReferenceException ex, WebRequest request) {
+        return problema(HttpStatus.BAD_REQUEST, "Ordenação inválida",
+                "Informe um campo válido para ordenação.", request, null);
     }
 
     private ResponseEntity<Object> problema(HttpStatus status, String titulo, String mensagem,

@@ -12,6 +12,8 @@ import org.springframework.beans.factory.annotation.*;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.*;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -23,16 +25,18 @@ class BibliotecaApiTest {
     private final LivroRepository livros;
     private final LeitorRepository leitores;
     private final EmprestimoRepository emprestimos;
+    private final JdbcTemplate jdbc;
     private final String base;
     private int leitorSequencia;
     private final HttpClient http = HttpClient.newHttpClient();
 
     @Autowired
     BibliotecaApiTest(LivroRepository livros, LeitorRepository leitores,
-            EmprestimoRepository emprestimos, @Value("${local.server.port}") int porta) {
+            EmprestimoRepository emprestimos, JdbcTemplate jdbc, @Value("${local.server.port}") int porta) {
         this.livros = livros;
         this.leitores = leitores;
         this.emprestimos = emprestimos;
+        this.jdbc = jdbc;
         this.base = "http://localhost:" + porta;
     }
 
@@ -348,6 +352,21 @@ class BibliotecaApiTest {
         assertEquals(0, atualizado.getQuantidadeDisponivel());
         assertEquals(1, atualizado.getVersao());
         assertEquals(1, emprestimos.count());
+    }
+
+    @Test
+    void bancoImpedeCategoriasComNomesQueDiferemApenasNaCaixa() {
+        assertThrows(DataIntegrityViolationException.class, () ->
+                jdbc.update("insert into categoria (nome) values (?)", "pROGRAMAÇÃO"));
+    }
+
+    @Test
+    void ordenacaoInvalidaRetornaProblemDetail() throws Exception {
+        for (String recurso : new String[]{"livros", "leitores", "categorias", "autores", "emprestimos"}) {
+            var resposta = enviar("GET", "/" + recurso + "?sort=campoInexistente,asc", null);
+            assertEquals(400, resposta.statusCode(), resposta.body());
+            assertEquals("Ordenação inválida", campo(resposta, "$.title"));
+        }
     }
 
     private void verificarLimite(TipoLeitor tipo, int limite) throws Exception {
