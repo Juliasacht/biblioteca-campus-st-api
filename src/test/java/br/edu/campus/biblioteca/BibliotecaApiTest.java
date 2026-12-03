@@ -12,26 +12,31 @@ import org.springframework.beans.factory.annotation.*;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.*;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = "biblioteca.carga-inicial=false")
+        properties = "spring.datasource.url=jdbc:h2:mem:biblioteca-test")
 @Import(BibliotecaApiTest.TempoConfig.class)
 class BibliotecaApiTest {
     private static final LocalDate HOJE = LocalDate.of(2026, 11, 16);
     private final LivroRepository livros;
     private final LeitorRepository leitores;
     private final EmprestimoRepository emprestimos;
+    private final JdbcTemplate jdbc;
     private final String base;
+    private int leitorSequencia;
     private final HttpClient http = HttpClient.newHttpClient();
 
     @Autowired
     BibliotecaApiTest(LivroRepository livros, LeitorRepository leitores,
-            EmprestimoRepository emprestimos, @Value("${local.server.port}") int porta) {
+            EmprestimoRepository emprestimos, JdbcTemplate jdbc, @Value("${local.server.port}") int porta) {
         this.livros = livros;
         this.leitores = leitores;
         this.emprestimos = emprestimos;
+        this.jdbc = jdbc;
         this.base = "http://localhost:" + porta;
     }
 
@@ -46,9 +51,9 @@ class BibliotecaApiTest {
 
     @BeforeEach
     void limpar() {
-        emprestimos.findAll().forEach(e -> emprestimos.deleteById(e.id()));
-        livros.findAll().forEach(l -> livros.deleteById(l.id()));
-        leitores.findAll().forEach(l -> leitores.deleteById(l.id()));
+        emprestimos.deleteAll();
+        livros.deleteAll();
+        leitores.deleteAll();
     }
 
     @Test
@@ -60,8 +65,8 @@ class BibliotecaApiTest {
         assertEquals(3, ((Number) campo(criado, "$.quantidadeDisponivel")).intValue());
         assertEquals(200, enviar("GET", "/livros/" + id, null).statusCode());
         var filtrado = enviar("GET", "/livros?autor=martin&disponivel=true", null);
-        assertEquals(1, ((java.util.List<?>) campo(filtrado, "$")).size());
-        assertEquals(0, ((java.util.List<?>) campo(enviar("GET", "/livros?autor=inexistente", null), "$")).size());
+        assertEquals(1, ((java.util.List<?>) campo(filtrado, "$.content")).size());
+        assertEquals(0, ((java.util.List<?>) campo(enviar("GET", "/livros?autor=inexistente", null), "$.content")).size());
         assertEquals(200, enviar("PUT", "/livros/" + id, livroJson("9788576082675", 4)).statusCode());
         var excluido = enviar("DELETE", "/livros/" + id, null);
         assertEquals(204, excluido.statusCode());
@@ -76,8 +81,8 @@ class BibliotecaApiTest {
         long id = id(r);
         assertTrue(r.headers().firstValue("Location").orElseThrow().endsWith("/leitores/" + id));
         assertEquals(200, enviar("GET", "/leitores/" + id, null).statusCode());
-        assertEquals(1, ((java.util.List<?>) campo(enviar("GET", "/leitores?tipo=ALUNO", null), "$")).size());
-        assertEquals(0, ((java.util.List<?>) campo(enviar("GET", "/leitores?tipo=PROFESSOR", null), "$")).size());
+        assertEquals(1, ((java.util.List<?>) campo(enviar("GET", "/leitores?tipo=ALUNO", null), "$.content")).size());
+        assertEquals(0, ((java.util.List<?>) campo(enviar("GET", "/leitores?tipo=PROFESSOR", null), "$.content")).size());
         assertEquals(200, enviar("PUT", "/leitores/" + id, leitorJson("novo@campus.edu.br", "PROFESSOR")).statusCode());
         assertEquals(204, enviar("DELETE", "/leitores/" + id, null).statusCode());
     }
@@ -106,8 +111,8 @@ class BibliotecaApiTest {
         Leitor a = leitor(TipoLeitor.ALUNO);
         long emp = id(emprestar(l, a));
         conflito(emprestar(l, a));
-        assertEquals(0, ((Number) campo(enviar("GET", "/livros/" + l.id(), null), "$.quantidadeDisponivel")).intValue());
-        assertEquals(1, ((java.util.List<?>) campo(enviar("GET", "/livros?disponivel=false", null), "$")).size());
+        assertEquals(0, ((Number) campo(enviar("GET", "/livros/" + l.getId(), null), "$.quantidadeDisponivel")).intValue());
+        assertEquals(1, ((java.util.List<?>) campo(enviar("GET", "/livros?disponivel=false", null), "$.content")).size());
         assertEquals(200, enviar("POST", "/emprestimos/" + emp + "/devolucao", null).statusCode());
         assertEquals(201, emprestar(l, a).statusCode());
     }
@@ -149,16 +154,16 @@ class BibliotecaApiTest {
         for (TipoLeitor tipo : TipoLeitor.values()) {
             var a = leitor(tipo);
             Emprestimo e = historico(l, a, HOJE.minusDays(3), null);
-            var r = enviar("POST", "/emprestimos/" + e.id() + "/devolucao", null);
+            var r = enviar("POST", "/emprestimos/" + e.getId() + "/devolucao", null);
             assertEquals(200, r.statusCode());
             assertEquals(tipo == TipoLeitor.ALUNO ? 3.0 : 1.5, ((Number) campo(r, "$.multa")).doubleValue());
             assertEquals(HOJE.toString(), campo(r, "$.dataDevolucao"));
         }
         var e = historico(l, leitor(TipoLeitor.ALUNO), HOJE, null);
-        var r = enviar("POST", "/emprestimos/" + e.id() + "/devolucao", null);
+        var r = enviar("POST", "/emprestimos/" + e.getId() + "/devolucao", null);
         assertEquals(0.0, ((Number) campo(r, "$.multa")).doubleValue());
         var futuro = historico(l, leitor(TipoLeitor.PROFESSOR), HOJE.plusDays(2), null);
-        assertEquals(0.0, ((Number) campo(enviar("POST", "/emprestimos/" + futuro.id() + "/devolucao", null), "$.multa")).doubleValue());
+        assertEquals(0.0, ((Number) campo(enviar("POST", "/emprestimos/" + futuro.getId() + "/devolucao", null), "$.multa")).doubleValue());
     }
 
     @Test
@@ -173,15 +178,15 @@ class BibliotecaApiTest {
         Livro l = livro(3);
         Leitor a = leitor(TipoLeitor.ALUNO);
         long id = id(emprestar(l, a));
-        conflito(enviar("DELETE", "/livros/" + l.id(), null));
-        conflito(enviar("DELETE", "/leitores/" + a.id(), null));
+        conflito(enviar("DELETE", "/livros/" + l.getId(), null));
+        conflito(enviar("DELETE", "/leitores/" + a.getId(), null));
         enviar("POST", "/emprestimos/" + id + "/devolucao", null);
-        assertEquals(204, enviar("DELETE", "/livros/" + l.id(), null).statusCode());
-        assertEquals(204, enviar("DELETE", "/leitores/" + a.id(), null).statusCode());
+        assertEquals(204, enviar("DELETE", "/livros/" + l.getId(), null).statusCode());
+        assertEquals(204, enviar("DELETE", "/leitores/" + a.getId(), null).statusCode());
         var r = enviar("GET", "/emprestimos/" + id, null);
         assertEquals(200, r.statusCode());
-        assertEquals(l.titulo(), campo(r, "$.titulo"));
-        assertEquals(a.nome(), campo(r, "$.leitor"));
+        assertEquals(l.getTitulo(), campo(r, "$.titulo"));
+        assertEquals(a.getNome(), campo(r, "$.leitor"));
     }
 
     @Test
@@ -193,8 +198,8 @@ class BibliotecaApiTest {
         }
         Livro l = livro(3);
         Leitor a = leitor(TipoLeitor.ALUNO);
-        assertEquals(404, enviar("POST", "/emprestimos", "{\"livroId\":99999,\"leitorId\":" + a.id() + "}").statusCode());
-        assertEquals(404, enviar("POST", "/emprestimos", "{\"livroId\":" + l.id() + ",\"leitorId\":99999}").statusCode());
+        assertEquals(404, enviar("POST", "/emprestimos", "{\"livroId\":99999,\"leitorId\":" + a.getId() + "}").statusCode());
+        assertEquals(404, enviar("POST", "/emprestimos", "{\"livroId\":" + l.getId() + ",\"leitorId\":99999}").statusCode());
         assertEquals(404, enviar("POST", "/emprestimos/99999/devolucao", null).statusCode());
     }
 
@@ -208,9 +213,9 @@ class BibliotecaApiTest {
         historico(l, b, HOJE.minusDays(5), HOJE.minusDays(2));
         var atrasados = enviar("GET", "/emprestimos/atrasados", null);
         assertEquals(200, atrasados.statusCode());
-        assertEquals(1, ((java.util.List<?>) campo(atrasados, "$")).size());
-        assertEquals(1, ((java.util.List<?>) campo(enviar("GET", "/emprestimos?ativos=false", null), "$")).size());
-        assertEquals(1, ((java.util.List<?>) campo(enviar("GET", "/emprestimos?ativos=true&leitorId=" + b.id(), null), "$")).size());
+        assertEquals(1, ((java.util.List<?>) campo(atrasados, "$.content")).size());
+        assertEquals(1, ((java.util.List<?>) campo(enviar("GET", "/emprestimos?status=DEVOLVIDO", null), "$.content")).size());
+        assertEquals(1, ((java.util.List<?>) campo(enviar("GET", "/emprestimos?status=ATIVO&leitorId=" + b.getId(), null), "$.content")).size());
     }
 
     @Test
@@ -235,7 +240,7 @@ class BibliotecaApiTest {
         Leitor a = leitor(TipoLeitor.ALUNO);
         emprestar(l, a);
         emprestar(l, a);
-        conflito(enviar("PUT", "/livros/" + l.id(), livroJson(l.isbn(), 1)));
+        conflito(enviar("PUT", "/livros/" + l.getId(), livroJson(l.getIsbn(), 1)));
     }
 
 
@@ -247,13 +252,13 @@ class BibliotecaApiTest {
             Emprestimo antigo = historico(l, a, HOJE.minusDays(3), null);
             TipoLeitor novoTipo = original == TipoLeitor.ALUNO ? TipoLeitor.PROFESSOR : TipoLeitor.ALUNO;
 
-            var atualizado = enviar("PUT", "/leitores/" + a.id(), leitorJson(a.email(), novoTipo.name()));
+            var atualizado = enviar("PUT", "/leitores/" + a.getId(), leitorJson(a.getEmail(), novoTipo.name()));
             assertEquals(200, atualizado.statusCode());
             assertEquals(novoTipo.name(), campo(atualizado, "$.tipo"));
-            var consulta = enviar("GET", "/emprestimos/" + antigo.id(), null);
-            assertEquals(antigo.dataPrevistaDevolucao().toString(), campo(consulta, "$.dataPrevistaDevolucao"));
+            var consulta = enviar("GET", "/emprestimos/" + antigo.getId(), null);
+            assertEquals(antigo.getDataPrevistaDevolucao().toString(), campo(consulta, "$.dataPrevistaDevolucao"));
 
-            var devolucao = enviar("POST", "/emprestimos/" + antigo.id() + "/devolucao", null);
+            var devolucao = enviar("POST", "/emprestimos/" + antigo.getId() + "/devolucao", null);
             assertEquals(200, devolucao.statusCode());
             double multaEsperada = original == TipoLeitor.ALUNO ? 3.0 : 1.5;
             assertEquals(multaEsperada, ((Number) campo(devolucao, "$.multa")).doubleValue());
@@ -272,8 +277,96 @@ class BibliotecaApiTest {
         for (int i = 0; i < 4; i++) {
             assertEquals(201, emprestar(l, a).statusCode());
         }
-        conflito(enviar("PUT", "/leitores/" + a.id(), leitorJson(a.email(), "ALUNO")));
-        assertEquals("PROFESSOR", campo(enviar("GET", "/leitores/" + a.id(), null), "$.tipo"));
+        conflito(enviar("PUT", "/leitores/" + a.getId(), leitorJson(a.getEmail(), "ALUNO")));
+        assertEquals("PROFESSOR", campo(enviar("GET", "/leitores/" + a.getId(), null), "$.tipo"));
+    }
+
+    @Test
+    void categoriasAutoresEValidacaoDoVinculo() throws Exception {
+        long categoria = id(enviar("POST", "/categorias", """
+                {"nome":"Testes de software","descricao":"Validação da API"}
+                """));
+        conflito(enviar("POST", "/categorias", """
+                {"nome":"testes de software"}
+                """));
+        var autor = enviar("POST", "/autores", """
+                {"nome":"Grace Hopper","nacionalidade":"Estadunidense"}
+                """);
+        id(autor);
+        var pagina = enviar("GET", "/autores?nome=hopper&size=1&sort=nome,asc", null);
+        assertEquals("Grace Hopper", campo(pagina, "$.content[0].nome"));
+        assertEquals(1, ((Number) campo(pagina, "$.page.totalElements")).intValue());
+        var corpo = livroJson("9788576082675", 1);
+        assertEquals(400, enviar("POST", "/livros", corpo.replace("[1]", "[]")).statusCode());
+        assertEquals(404, enviar("POST", "/livros", corpo.replace("[1]", "[99999]")).statusCode());
+        assertEquals(404, enviar("POST", "/livros", corpo.replace("\"categoriaId\":1", "\"categoriaId\":99999")).statusCode());
+        id(enviar("POST", "/livros", corpo.replace("\"categoriaId\":1", "\"categoriaId\":" + categoria)));
+        conflito(enviar("DELETE", "/categorias/" + categoria, null));
+    }
+
+    @Test
+    void paginaDeLivrosCombinaFiltrosSemDuplicarAutores() throws Exception {
+        var corpo = livroJson("9788576082675", 2).replace("[1]", "[5,6]");
+        long id = id(enviar("POST", "/livros", corpo));
+        var pagina = enviar("GET",
+                "/livros?titulo=limpo&autor=a&categoriaId=1&disponivel=true&size=1000&sort=titulo,asc", null);
+        assertEquals(200, pagina.statusCode(), pagina.body());
+        assertEquals(100, ((Number) campo(pagina, "$.page.size")).intValue());
+        assertEquals(1, ((Number) campo(pagina, "$.page.totalElements")).intValue());
+        assertEquals(id, ((Number) campo(pagina, "$.content[0].id")).longValue());
+        assertEquals(2, ((java.util.List<?>) campo(pagina, "$.content[0].autores")).size());
+    }
+
+    @Test
+    void rankingContaEmprestimosELimitaResultado() throws Exception {
+        Livro livro = livro(3);
+        Leitor leitor = leitor(TipoLeitor.ALUNO);
+        id(emprestar(livro, leitor));
+        id(emprestar(livro, leitor));
+        var ranking = enviar("GET", "/relatorios/livros-mais-emprestados?limite=1", null);
+        assertEquals(200, ranking.statusCode(), ranking.body());
+        assertEquals(livro.getId().longValue(), ((Number) campo(ranking, "$[0].livroId")).longValue());
+        assertEquals(2, ((Number) campo(ranking, "$[0].totalEmprestimos")).intValue());
+        assertEquals(400, enviar("GET", "/relatorios/livros-mais-emprestados?limite=0", null).statusCode());
+    }
+
+    @Test
+    void rn14ApenasUmaRequisicaoObtemUltimoExemplar() throws Exception {
+        Livro livro = livro(1);
+        Leitor primeiro = leitor(TipoLeitor.ALUNO);
+        Leitor segundo = leitor(TipoLeitor.ALUNO);
+        var barreira = new java.util.concurrent.CyclicBarrier(2);
+        try (var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            var a = executor.submit(() -> {
+                barreira.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                return emprestar(livro, primeiro).statusCode();
+            });
+            var b = executor.submit(() -> {
+                barreira.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                return emprestar(livro, segundo).statusCode();
+            });
+            assertEquals(java.util.Set.of(201, 409), new java.util.HashSet<>(java.util.List.of(
+                    a.get(15, java.util.concurrent.TimeUnit.SECONDS), b.get(15, java.util.concurrent.TimeUnit.SECONDS))));
+        }
+        Livro atualizado = livros.findById(livro.getId()).orElseThrow();
+        assertEquals(0, atualizado.getQuantidadeDisponivel());
+        assertEquals(1, atualizado.getVersao());
+        assertEquals(1, emprestimos.count());
+    }
+
+    @Test
+    void bancoImpedeCategoriasComNomesQueDiferemApenasNaCaixa() {
+        assertThrows(DataIntegrityViolationException.class, () ->
+                jdbc.update("insert into categoria (nome) values (?)", "pROGRAMAÇÃO"));
+    }
+
+    @Test
+    void ordenacaoInvalidaRetornaProblemDetail() throws Exception {
+        for (String recurso : new String[]{"livros", "leitores", "categorias", "autores", "emprestimos"}) {
+            var resposta = enviar("GET", "/" + recurso + "?sort=campoInexistente,asc", null);
+            assertEquals(400, resposta.statusCode(), resposta.body());
+            assertEquals("Ordenação inválida", campo(resposta, "$.title"));
+        }
     }
 
     private void verificarLimite(TipoLeitor tipo, int limite) throws Exception {
@@ -285,30 +378,53 @@ class BibliotecaApiTest {
         conflito(emprestar(l, a));
     }
 
-    private Livro livro(int quantidade) {
-        return livros.save(new Livro(null, "Código Limpo", "Robert C. Martin", "9788576082675", 2009, quantidade));
+    private Livro livro(int quantidade) throws Exception {
+        long id = id(enviar("POST", "/livros", livroJson("9788576082675", quantidade)));
+        return livros.findById(id).orElseThrow();
     }
 
-    private Leitor leitor(TipoLeitor tipo) {
-        return leitores.save(new Leitor(null, "Pessoa " + tipo, tipo + "@campus.edu.br", tipo));
+    private Leitor leitor(TipoLeitor tipo) throws Exception {
+        String email = "pessoa" + ++leitorSequencia + "@campus.edu.br";
+        long id = id(enviar("POST", "/leitores", leitorJson(email, tipo.name())));
+        return leitores.findById(id).orElseThrow();
     }
 
-    private Emprestimo historico(Livro l, Leitor a, LocalDate prazo, LocalDate devolucao) {
-        return emprestimos.save(new Emprestimo(null, l.id(), a.id(), l.titulo(), a.nome(), a.tipo(),
-                prazo.minusDays(14), prazo, devolucao, new BigDecimal("0.00")));
+    private Emprestimo historico(Livro livro, Leitor leitor, LocalDate prazo, LocalDate devolucao) {
+        Livro atual = livros.findById(livro.getId()).orElseThrow();
+        if (devolucao == null) {
+            atual.setQuantidadeDisponivel(atual.getQuantidadeDisponivel() - 1);
+            atual = livros.save(atual);
+        }
+        Emprestimo emprestimo = new Emprestimo();
+        emprestimo.setLivro(atual);
+        emprestimo.setLeitor(leitor);
+        emprestimo.setTipoLeitorNaContratacao(leitor.getTipo());
+        emprestimo.setDataEmprestimo(prazo.minusDays(14));
+        emprestimo.setDataPrevistaDevolucao(prazo);
+        emprestimo.setDataDevolucao(devolucao);
+        emprestimo.setMulta(new BigDecimal("0.00"));
+        emprestimo.setStatus(devolucao == null ? StatusEmprestimo.ATIVO : StatusEmprestimo.DEVOLVIDO);
+        return emprestimos.save(emprestimo);
     }
 
-    private HttpResponse<String> emprestar(Livro l, Leitor a) throws Exception {
-        return enviar("POST", "/emprestimos", "{\"livroId\":" + l.id() + ",\"leitorId\":" + a.id() + "}");
+    private HttpResponse<String> emprestar(Livro livro, Leitor leitor) throws Exception {
+        return enviar("POST", "/emprestimos", """
+                {"livroId":%d,"leitorId":%d}
+                """.formatted(livro.getId(), leitor.getId()));
     }
 
     private String livroJson(String isbn, int quantidade) {
-        return "{\"titulo\":\"Código Limpo\",\"autor\":\"Robert C. Martin\",\"isbn\":\"" + isbn
-                + "\",\"anoPublicacao\":2009,\"quantidadeTotal\":" + quantidade + "}";
+        return """
+                {"titulo":"Código Limpo","isbn":"%s","anoPublicacao":2009,
+                 "quantidadeTotal":%d,"categoriaId":1,"autoresIds":[1]}
+                """.formatted(isbn, quantidade);
     }
 
     private String leitorJson(String email, String tipo) {
-        return "{\"nome\":\"Ana Souza\",\"email\":\"" + email + "\",\"tipo\":\"" + tipo + "\"}";
+        return """
+                {"nome":"Ana Souza","email":"%s","tipo":"%s",
+                 "endereco":{"logradouro":"Rua A","cidade":"Santa Teresa","uf":"ES","cep":"29650-000"}}
+                """.formatted(email, tipo);
     }
 
     private HttpResponse<String> enviar(String metodo, String caminho, String json) throws Exception {

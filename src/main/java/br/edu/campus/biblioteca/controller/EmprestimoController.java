@@ -1,9 +1,13 @@
 package br.edu.campus.biblioteca.controller;
 
-import br.edu.campus.biblioteca.dto.*;
+import br.edu.campus.biblioteca.dto.EmprestimoRequest;
+import br.edu.campus.biblioteca.dto.EmprestimoResponse;
+import br.edu.campus.biblioteca.model.StatusEmprestimo;
 import br.edu.campus.biblioteca.service.EmprestimoService;
 import jakarta.validation.Valid;
-import java.util.List;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.web.PageableDefault;
+import org.springframework.data.web.PagedModel;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
@@ -26,19 +30,20 @@ public class EmprestimoController {
     }
 
     @GetMapping
-    public List<EmprestimoResponse> listar(@RequestParam(required = false) Long leitorId,
-            @RequestParam(required = false) Boolean ativos) {
-        return service.listar(leitorId, ativos);
-    }
-
-    @GetMapping("/atrasados")
-    public List<EmprestimoResponse> atrasados() {
-        return service.atrasados();
+    public PagedModel<EmprestimoResponse> listar(@RequestParam(required = false) Long leitorId,
+            @RequestParam(required = false) StatusEmprestimo status,
+            @PageableDefault(size = 20, sort = "id") Pageable pageable) {
+        return new PagedModel<>(service.listar(leitorId, status, pageable));
     }
 
     @GetMapping("/{id}")
     public EmprestimoResponse buscar(@PathVariable Long id) {
         return service.buscar(id);
+    }
+
+    @GetMapping("/atrasados")
+    public PagedModel<EmprestimoResponse> atrasados(@PageableDefault(size = 20, sort = "id") Pageable pageable) {
+        return new PagedModel<>(service.atrasados(pageable));
     }
 
     @PostMapping("/{id}/devolucao")
