@@ -277,6 +277,79 @@ class BibliotecaApiTest {
         assertEquals("PROFESSOR", campo(enviar("GET", "/leitores/" + a.getId(), null), "$.tipo"));
     }
 
+    @Test
+    void categoriasAutoresEValidacaoDoVinculo() throws Exception {
+        long categoria = id(enviar("POST", "/categorias", """
+                {"nome":"Testes de software","descricao":"Validação da API"}
+                """));
+        conflito(enviar("POST", "/categorias", """
+                {"nome":"testes de software"}
+                """));
+        var autor = enviar("POST", "/autores", """
+                {"nome":"Grace Hopper","nacionalidade":"Estadunidense"}
+                """);
+        id(autor);
+        var pagina = enviar("GET", "/autores?nome=hopper&size=1&sort=nome,asc", null);
+        assertEquals("Grace Hopper", campo(pagina, "$.content[0].nome"));
+        assertEquals(1, ((Number) campo(pagina, "$.page.totalElements")).intValue());
+        var corpo = livroJson("9788576082675", 1);
+        assertEquals(400, enviar("POST", "/livros", corpo.replace("[1]", "[]")).statusCode());
+        assertEquals(404, enviar("POST", "/livros", corpo.replace("[1]", "[99999]")).statusCode());
+        assertEquals(404, enviar("POST", "/livros", corpo.replace("\"categoriaId\":1", "\"categoriaId\":99999")).statusCode());
+        id(enviar("POST", "/livros", corpo.replace("\"categoriaId\":1", "\"categoriaId\":" + categoria)));
+        conflito(enviar("DELETE", "/categorias/" + categoria, null));
+    }
+
+    @Test
+    void paginaDeLivrosCombinaFiltrosSemDuplicarAutores() throws Exception {
+        var corpo = livroJson("9788576082675", 2).replace("[1]", "[5,6]");
+        long id = id(enviar("POST", "/livros", corpo));
+        var pagina = enviar("GET",
+                "/livros?titulo=limpo&autor=a&categoriaId=1&disponivel=true&size=1000&sort=titulo,asc", null);
+        assertEquals(200, pagina.statusCode(), pagina.body());
+        assertEquals(100, ((Number) campo(pagina, "$.page.size")).intValue());
+        assertEquals(1, ((Number) campo(pagina, "$.page.totalElements")).intValue());
+        assertEquals(id, ((Number) campo(pagina, "$.content[0].id")).longValue());
+        assertEquals(2, ((java.util.List<?>) campo(pagina, "$.content[0].autores")).size());
+    }
+
+    @Test
+    void rankingContaEmprestimosELimitaResultado() throws Exception {
+        Livro livro = livro(3);
+        Leitor leitor = leitor(TipoLeitor.ALUNO);
+        id(emprestar(livro, leitor));
+        id(emprestar(livro, leitor));
+        var ranking = enviar("GET", "/relatorios/livros-mais-emprestados?limite=1", null);
+        assertEquals(200, ranking.statusCode(), ranking.body());
+        assertEquals(livro.getId().longValue(), ((Number) campo(ranking, "$[0].livroId")).longValue());
+        assertEquals(2, ((Number) campo(ranking, "$[0].totalEmprestimos")).intValue());
+        assertEquals(400, enviar("GET", "/relatorios/livros-mais-emprestados?limite=0", null).statusCode());
+    }
+
+    @Test
+    void rn14ApenasUmaRequisicaoObtemUltimoExemplar() throws Exception {
+        Livro livro = livro(1);
+        Leitor primeiro = leitor(TipoLeitor.ALUNO);
+        Leitor segundo = leitor(TipoLeitor.ALUNO);
+        var barreira = new java.util.concurrent.CyclicBarrier(2);
+        try (var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            var a = executor.submit(() -> {
+                barreira.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                return emprestar(livro, primeiro).statusCode();
+            });
+            var b = executor.submit(() -> {
+                barreira.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                return emprestar(livro, segundo).statusCode();
+            });
+            assertEquals(java.util.Set.of(201, 409), new java.util.HashSet<>(java.util.List.of(
+                    a.get(15, java.util.concurrent.TimeUnit.SECONDS), b.get(15, java.util.concurrent.TimeUnit.SECONDS))));
+        }
+        Livro atualizado = livros.findById(livro.getId()).orElseThrow();
+        assertEquals(0, atualizado.getQuantidadeDisponivel());
+        assertEquals(1, atualizado.getVersao());
+        assertEquals(1, emprestimos.count());
+    }
+
     private void verificarLimite(TipoLeitor tipo, int limite) throws Exception {
         Livro l = livro(10);
         Leitor a = leitor(tipo);
