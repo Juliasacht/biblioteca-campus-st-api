@@ -1,10 +1,12 @@
 package br.edu.campus.biblioteca.controller;
 
-import br.edu.campus.biblioteca.dto.*;
-import br.edu.campus.biblioteca.model.TipoLeitor;
+import br.edu.campus.biblioteca.dto.LivroRequest;
+import br.edu.campus.biblioteca.dto.LivroResponse;
 import br.edu.campus.biblioteca.service.LivroService;
 import jakarta.validation.Valid;
-import java.util.List;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.web.PageableDefault;
+import org.springframework.data.web.PagedModel;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
@@ -27,9 +29,12 @@ public class LivroController {
     }
 
     @GetMapping
-    public List<LivroResponse> listar(@RequestParam(required = false) String autor,
-            @RequestParam(required = false) Boolean disponivel) {
-        return service.listar(autor, disponivel);
+    public PagedModel<LivroResponse> listar(@RequestParam(required = false) String titulo,
+            @RequestParam(required = false) String autor,
+            @RequestParam(required = false) Long categoriaId,
+            @RequestParam(required = false) Boolean disponivel,
+            @PageableDefault(size = 20, sort = "id") Pageable pageable) {
+        return new PagedModel<>(service.listar(titulo, autor, categoriaId, disponivel, pageable));
     }
 
     @GetMapping("/{id}")

@@ -4,92 +4,111 @@ import br.edu.campus.biblioteca.dto.*;
 import br.edu.campus.biblioteca.exception.*;
 import br.edu.campus.biblioteca.model.*;
 import br.edu.campus.biblioteca.repository.*;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import br.edu.campus.biblioteca.service.politica.PoliticaEmprestimo;
 import java.util.List;
 import java.util.Locale;
-import java.util.Objects;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
-import org.springframework.stereotype.Service;
 
 @Service
+@Transactional(readOnly = true)
 public class LeitorService {
     private final LeitorRepository leitores;
     private final EmprestimoRepository emprestimos;
-    private final ControleAcervo controle;
     private final Map<TipoLeitor, PoliticaEmprestimo> politicas;
 
     public LeitorService(LeitorRepository leitores, EmprestimoRepository emprestimos,
-            ControleAcervo controle, List<PoliticaEmprestimo> politicas) {
+            List<PoliticaEmprestimo> politicas) {
         this.leitores = leitores;
         this.emprestimos = emprestimos;
-        this.controle = controle;
         this.politicas = politicas.stream()
                 .collect(Collectors.toUnmodifiableMap(PoliticaEmprestimo::tipo, Function.identity()));
     }
 
+    @Transactional
     public LeitorResponse criar(LeitorRequest entrada) {
-        return controle.executar(() -> {
-            validarEmail(entrada.email(), null);
-            return resposta(leitores.save(modelo(null, entrada)));
-        });
+        String email = normalizarEmail(entrada.email());
+        if (leitores.existsByEmail(email)) {
+            throw new RegraNegocioException("Já existe um leitor com esse e-mail.");
+        }
+        Leitor leitor = new Leitor();
+        preencher(leitor, entrada, email);
+        return resposta(leitores.save(leitor));
     }
 
-    public List<LeitorResponse> listar(TipoLeitor tipo) {
-        return controle.executar(() -> leitores.findAll().stream()
-                .filter(l -> tipo == null || l.tipo() == tipo).map(this::resposta).toList());
+    public Page<LeitorResponse> listar(String nome, TipoLeitor tipo, Pageable pageable) {
+        if (nome != null && tipo != null) {
+            return leitores.findByNomeContainingIgnoreCaseAndTipoAndRemovidoFalse(nome.strip(), tipo, pageable).map(this::resposta);
+        }
+        if (nome != null) {
+            return leitores.findByNomeContainingIgnoreCaseAndRemovidoFalse(nome.strip(), pageable).map(this::resposta);
+        }
+        if (tipo != null) {
+            return leitores.findByTipoAndRemovidoFalse(tipo, pageable).map(this::resposta);
+        }
+        return leitores.findByRemovidoFalse(pageable).map(this::resposta);
     }
 
     public LeitorResponse buscar(Long id) {
-        return controle.executar(() -> resposta(encontrar(id)));
+        return resposta(leitores.findByIdAndRemovidoFalse(id).orElseThrow(() -> leitorAusente(id)));
     }
 
+    @Transactional
     public LeitorResponse atualizar(Long id, LeitorRequest entrada) {
-        return controle.executar(() -> {
-            encontrar(id);
-            validarEmail(entrada.email(), id);
-            long quantidadeAtiva = emprestimos.findAll().stream()
-                    .filter(e -> e.ativo() && e.leitorId().equals(id)).count();
-            if (quantidadeAtiva > politicas.get(entrada.tipo()).limiteEmprestimos()) {
-                throw new RegraNegocioException("A quantidade de empréstimos ativos excede o limite da política informada");
-            }
-            return resposta(leitores.save(modelo(id, entrada)));
-        });
+        Leitor leitor = leitores.buscarParaAlteracao(id).orElseThrow(() -> leitorAusente(id));
+        String email = normalizarEmail(entrada.email());
+        if (leitores.existsByEmailAndIdNot(email, id)) {
+            throw new RegraNegocioException("Já existe um leitor com esse e-mail.");
+        }
+        long ativos = emprestimos.countByLeitorIdAndStatus(id, StatusEmprestimo.ATIVO);
+        if (ativos > politicas.get(entrada.tipo()).limiteEmprestimos()) {
+            throw new RegraNegocioException("Os empréstimos ativos excedem o limite do tipo informado.");
+        }
+        preencher(leitor, entrada, email);
+        return resposta(leitor);
     }
 
+    @Transactional
     public void remover(Long id) {
-        controle.executar(() -> {
-            encontrar(id);
-            if (temAtivos(id)) {
-                throw new RegraNegocioException("Leitor com empréstimo ativo não pode ser removido");
-            }
-            leitores.deleteById(id);
-            return null;
-        });
-    }
-
-    private Leitor encontrar(Long id) {
-        return leitores.findById(id).orElseThrow(() ->
-                new RecursoNaoEncontradoException("Leitor " + id + " não encontrado"));
-    }
-
-    private boolean temAtivos(Long id) {
-        return emprestimos.findAll().stream().anyMatch(e -> e.ativo() && e.leitorId().equals(id));
-    }
-
-    private void validarEmail(String email, Long id) {
-        if (leitores.findAll().stream().anyMatch(l -> l.email().equalsIgnoreCase(email.strip())
-                && !Objects.equals(l.id(), id))) {
-            throw new RegraNegocioException("Já existe leitor com o e-mail informado");
+        Leitor leitor = leitores.buscarParaAlteracao(id).orElseThrow(() -> leitorAusente(id));
+        if (emprestimos.existsByLeitorIdAndStatus(id, StatusEmprestimo.ATIVO)) {
+            throw new RegraNegocioException("Leitor com empréstimo ativo não pode ser removido.");
+        }
+        if (emprestimos.existsByLeitorId(id)) {
+            leitor.setRemovido(true);
+        } else {
+            leitores.delete(leitor);
         }
     }
 
-    private Leitor modelo(Long id, LeitorRequest e) {
-        return new Leitor(id, e.nome().strip(), e.email().strip().toLowerCase(Locale.ROOT), e.tipo());
+    private void preencher(Leitor leitor, LeitorRequest entrada, String email) {
+        Endereco endereco = new Endereco();
+        endereco.setLogradouro(entrada.endereco().logradouro().strip());
+        endereco.setCidade(entrada.endereco().cidade().strip());
+        endereco.setUf(entrada.endereco().uf().toUpperCase(Locale.ROOT));
+        endereco.setCep(entrada.endereco().cep());
+        leitor.setNome(entrada.nome().strip());
+        leitor.setEmail(email);
+        leitor.setTipo(entrada.tipo());
+        leitor.setEndereco(endereco);
     }
 
-    private LeitorResponse resposta(Leitor l) {
-        return new LeitorResponse(l.id(), l.nome(), l.email(), l.tipo());
+    private String normalizarEmail(String email) {
+        return email.strip().toLowerCase(Locale.ROOT);
+    }
+
+    private RecursoNaoEncontradoException leitorAusente(Long id) {
+        return new RecursoNaoEncontradoException("Leitor " + id + " não encontrado.");
+    }
+
+    private LeitorResponse resposta(Leitor leitor) {
+        Endereco e = leitor.getEndereco();
+        return new LeitorResponse(leitor.getId(), leitor.getNome(), leitor.getEmail(), leitor.getTipo(),
+                new EnderecoResponse(e.getLogradouro(), e.getCidade(), e.getUf(), e.getCep()), leitor.getCriadoEm());
     }
 }

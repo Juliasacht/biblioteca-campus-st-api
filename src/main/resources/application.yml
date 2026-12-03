@@ -22,7 +22,6 @@ spring:
 
 biblioteca:
   fuso-horario: America/Sao_Paulo
-  carga-inicial: true
   aluno:
     prazo-dias: 7
     limite-emprestimos: 3

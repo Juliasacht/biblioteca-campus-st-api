@@ -1,5 +1,13 @@
 package br.edu.campus.biblioteca.repository;
 
 import br.edu.campus.biblioteca.model.Livro;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 
-public interface LivroRepository extends CrudRepository<Livro> {}
+public interface LivroRepository extends JpaRepository<Livro, Long>, JpaSpecificationExecutor<Livro> {
+    java.util.Optional<Livro> findByIdAndRemovidoFalse(Long id);
+
+    boolean existsByIsbn(String isbn);
+    boolean existsByIsbnAndIdNot(String isbn, Long id);
+    boolean existsByCategoriaId(Long categoriaId);
+}

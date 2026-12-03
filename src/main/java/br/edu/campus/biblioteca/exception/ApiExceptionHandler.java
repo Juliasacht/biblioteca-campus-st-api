@@ -3,6 +3,8 @@ package br.edu.campus.biblioteca.exception;
 import java.net.URI;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.http.*;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -42,7 +44,6 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
                 request, null);
     }
 
-    // Também cobre parâmetros inválidos, método HTTP incorreto e demais erros MVC.
     @Override
     protected ResponseEntity<Object> handleExceptionInternal(Exception ex, Object body,
             HttpHeaders headers, HttpStatusCode status, WebRequest request) {
@@ -53,6 +54,18 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         resposta.putAll(headers);
         resposta.setContentType(MediaType.APPLICATION_PROBLEM_JSON);
         return new ResponseEntity<>(detalhe, resposta, status);
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<Object> integridade(DataIntegrityViolationException ex, WebRequest request) {
+        return problema(HttpStatus.CONFLICT, "Conflito de integridade",
+                "A operação viola uma restrição de integridade dos dados.", request, null);
+    }
+
+    @ExceptionHandler(ObjectOptimisticLockingFailureException.class)
+    public ResponseEntity<Object> concorrencia(ObjectOptimisticLockingFailureException ex, WebRequest request) {
+        return problema(HttpStatus.CONFLICT, "Conflito de concorrência",
+                "O registro foi alterado por outra operação. Tente novamente.", request, null);
     }
 
     private ResponseEntity<Object> problema(HttpStatus status, String titulo, String mensagem,
