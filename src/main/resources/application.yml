@@ -1,6 +1,24 @@
 spring:
   application:
     name: biblioteca-campus-st-api
+  datasource:
+    url: jdbc:h2:file:./data/biblioteca
+    username: sa
+    password: ""
+  h2:
+    console:
+      enabled: true
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    show-sql: true
+    properties:
+      hibernate.default_batch_fetch_size: 32
+  data:
+    web:
+      pageable:
+        max-page-size: 100
 
 biblioteca:
   fuso-horario: America/Sao_Paulo
